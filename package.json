@@ -1,0 +1,61 @@
+{
+  "name": "xiaohuanxiong-bridge",
+  "version": "0.1.0",
+  "description": "Magpie / OpenCode Provider 插件与独立 OpenAI 兼容本地代理：直连商汤小浣熊（xiaohuanxiong.com）| SenseTime Raccoon Provider plugin for Magpie & OpenCode + standalone OpenAI-compatible proxy",
+  "type": "module",
+  "main": "./index.mjs",
+  "bin": {
+    "xiaohuanxiong-bridge-api": "bin/xiaohuanxiong-bridge-api.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "xiaohuanxiong",
+    "xiaohuanxiong-bridge",
+    "raccoon",
+    "sensetime",
+    "opencode",
+    "opencode-plugin",
+    "plugin",
+    "magpie",
+    "magpie-plugin",
+    "provider",
+    "openai",
+    "proxy"
+  ],
+  "author": {
+    "name": "binbin ye",
+    "url": "https://x.com/yedabinbinah"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DaBinBinah/xiaohuanxiong-bridge.git"
+  },
+  "homepage": "https://github.com/DaBinBinah/xiaohuanxiong-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/DaBinBinah/xiaohuanxiong-bridge/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "api": "node bin/xiaohuanxiong-bridge-api.mjs",
+    "login": "node bin/xiaohuanxiong-bridge-api.mjs --login",
+    "test": "node --test test/*.test.mjs"
+  },
+  "magpie": {
+    "name": "Xiaohuanxiong Bridge",
+    "maxConcurrency": 4,
+    "summary": {
+      "zh": "非官方，走商汤小浣熊（xiaohuanxiong.com）私有接口，账号风险自负：支持浏览器 OAuth 自动回调、本机客户端只读复用与手动 Token 登录，提供动态模型目录、思考档位映射、积分额度卡片与独立 OpenAI 本地代理。",
+      "en": "Unofficial, through SenseTime Raccoon's (xiaohuanxiong.com) private web/desktop endpoints — your account is at your own risk: supports browser loopback OAuth, read-only desktop session reuse, and manual token import, with live model catalog, thinking-level mapping, credits usage card, and a standalone OpenAI-compatible local proxy."
+    },
+    "icon": "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23182032'/%3E%3Ccircle cx='20' cy='18' r='8' fill='%23475569'/%3E%3Ccircle cx='44' cy='18' r='8' fill='%23475569'/%3E%3Ccircle cx='20' cy='18' r='4' fill='%23e2e8f0'/%3E%3Ccircle cx='44' cy='18' r='4' fill='%23e2e8f0'/%3E%3Cellipse cx='32' cy='36' rx='21' ry='18' fill='%23cbd5e1'/%3E%3Cellipse cx='23' cy='34' rx='7' ry='5.5' fill='%231e293b'/%3E%3Cellipse cx='41' cy='34' rx='7' ry='5.5' fill='%231e293b'/%3E%3Ccircle cx='23' cy='34' r='2.3' fill='%2338bdf8'/%3E%3Ccircle cx='41' cy='34' r='2.3' fill='%2338bdf8'/%3E%3Cellipse cx='32' cy='43' rx='4.2' ry='2.8' fill='%230f172a'/%3E%3C/svg%3E"
+  }
+}

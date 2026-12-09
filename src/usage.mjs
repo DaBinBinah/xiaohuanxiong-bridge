@@ -1,0 +1,202 @@
+import { desktopHeaders, mainOrigin, stripBearer, vendorErrorText } from "./auth.mjs"
+
+const DAILY_POOL_CAP = 2100
+export const DAILY_CLAIM_HINT =
+  "自 2026-12-09 起商汤小浣熊每日积分需人机验证，请在北京时间当天 24:00 前打开客户端或 https://xiaohuanxiong.com/work（资源用量 › 积分明细 › 每日积分领取）手动领取。"
+
+function numOf(v) {
+  if (v === undefined || v === null || v === "") return undefined
+  const n = Number(v)
+  return Number.isFinite(n) ? n : undefined
+}
+
+export function beijingTodayKey(nowMs = Date.now()) {
+  const shifted = new Date(nowMs + 8 * 60 * 60 * 1000)
+  return shifted.toISOString().slice(0, 10)
+}
+
+async function apiJson(path, token, { fetchImpl = globalThis.fetch, origin = mainOrigin(), headers = {} } = {}) {
+  const res = await fetchImpl(`${origin}${path}`, {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      Authorization: "Bearer " + stripBearer(token),
+      ...headers,
+    },
+    signal: AbortSignal.timeout(20_000),
+  })
+  const payload = await res.json().catch(() => null)
+  if (!res.ok) {
+    const err = new Error(vendorErrorText(payload, `HTTP ${res.status}`))
+    err.status = res.status
+    err.payload = payload
+    throw err
+  }
+  if (payload?.code !== undefined && payload?.code !== null && payload.code !== 0) {
+    const err = new Error(vendorErrorText(payload, `code=${payload.code}`))
+    err.status = res.status
+    err.code = payload.code
+    err.payload = payload
+    throw err
+  }
+  return payload?.data ?? payload ?? {}
+}
+
+export async function fetchIncomeBills(token, opts = {}) {
+  try {
+    const data = await apiJson("/api/web/points/v2/bills?type=income&paging.limit=50", token, opts)
+    const items = Array.isArray(data?.items) ? data.items : Array.isArray(data?.bills) ? data.bills : []
+    return items
+  } catch (e) {
+    if (e?.status === 401) throw e
+  }
+  try {
+    const data = await apiJson("/api/web/points/v1/bills?paging.limit=50&paging.offset=0", token, opts)
+    return Array.isArray(data?.items) ? data.items : []
+  } catch (e) {
+    if (e?.status === 401) throw e
+    return []
+  }
+}
+
+function parseTimestampMs(raw) {
+  if (raw === undefined || raw === null || raw === "") return 0
+  if (typeof raw === "number") return raw > 1e12 ? raw : raw * 1000
+  const n = Number(raw)
+  if (Number.isFinite(n) && n > 0) return n > 1e12 ? n : n * 1000
+  const parsed = Date.parse(String(raw))
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+export function dailyClaimOf(settingInfo) {
+  const claim = settingInfo?.daily_point_claim
+  if (!claim || typeof claim !== "object") return null
+  const status = String(claim.status ?? claim.state ?? "").trim().toLowerCase()
+  if (status === "claimable" || claim.claimable === true || claim.can_claim === true) return "claimable"
+  if (status === "claimed" || claim.claimed === true || claim.is_claimed === true) return "claimed"
+  return status || null
+}
+
+export function isCheckinGrantBill(item, today) {
+  const biz = String(item?.biz_type ?? item?.event_name ?? "").toLowerCase()
+  if (!biz.includes("daily") && !biz.includes("checkin") && !biz.includes("每日")) return false
+  const ts = parseTimestampMs(item?.created_at ?? item?.create_time)
+  if (!ts) return false
+  return beijingTodayKey(ts) === today
+}
+
+export async function queryUsage(token, opts = {}) {
+  let balance = null
+  let usedSettingFallback = false
+  try {
+    balance = await apiJson("/api/web/points/v1/balance", token, opts)
+  } catch (e) {
+    if (e?.status === 401) throw e
+    const info = await apiJson("/api/web/office/v3/setting_info", token, {
+      ...opts,
+      headers: desktopHeaders(),
+    })
+    const avail = numOf(info?.available_points ?? info?.points ?? info?.point_balance)
+    balance = { available_points: avail ?? 0 }
+    usedSettingFallback = true
+  }
+
+  const [bills, entitlement] = await Promise.all([
+    fetchIncomeBills(token, opts).catch(() => []),
+    apiJson("/api/web/auth/v1/entitlement_info", token, opts).catch(() => null),
+  ])
+
+  const available = numOf(balance?.available_points) ?? 0
+  const dailyRemain = usedSettingFallback ? undefined : numOf(balance?.daily_points)
+  const monthlyRemain = numOf(balance?.monthly_points) ?? 0
+  const rewardRemain = numOf(balance?.reward_points) ?? 0
+  const topupRemain = numOf(balance?.topup_points) ?? 0
+
+  const now = Date.now()
+  const unexpiredDaily = bills
+    .filter((b) => {
+      const biz = String(b?.biz_type ?? b?.event_name ?? "").toLowerCase()
+      if (!biz.includes("daily") && !biz.includes("每日")) return false
+      const exp = parseTimestampMs(b?.expired_at ?? b?.expire_time)
+      return !exp || exp > now
+    })
+    .sort((a, b) => parseTimestampMs(a?.expired_at ?? a?.expire_time) - parseTimestampMs(b?.expired_at ?? b?.expire_time))
+
+  const dailyUnexpiredTotal = unexpiredDaily.reduce((sum, b) => sum + Math.max(0, numOf(b?.points) ?? 0), 0)
+  const nextExpMs = unexpiredDaily.length ? parseTimestampMs(unexpiredDaily[0]?.expired_at ?? unexpiredDaily[0]?.expire_time) : 0
+
+  const windows = []
+  if (dailyRemain !== undefined) {
+    const limit = dailyUnexpiredTotal > 0 && dailyRemain <= dailyUnexpiredTotal ? dailyUnexpiredTotal : DAILY_POOL_CAP
+    const used = Math.max(0, limit - dailyRemain)
+    windows.push({
+      label: "Daily pool",
+      used,
+      limit,
+      remaining: dailyRemain,
+      aside: true,
+      ...(nextExpMs ? { resets_at: Math.floor(nextExpMs / 1000) } : {}),
+    })
+  }
+
+  const totalLimit = Math.max(available, dailyUnexpiredTotal + monthlyRemain + rewardRemain + topupRemain)
+  windows.push({
+    label: "Credits",
+    used: Math.max(0, totalLimit - available),
+    limit: totalLimit || available,
+    remaining: available,
+    ...(nextExpMs ? { resets_at: Math.floor(nextExpMs / 1000) } : {}),
+  })
+
+  const plan =
+    String(entitlement?.plan_name ?? entitlement?.plan ?? entitlement?.membership_type ?? "").trim() || undefined
+
+  return {
+    ...(plan ? { plan } : {}),
+    credits: available,
+    windows,
+    raw: {
+      available_points: available,
+      ...(dailyRemain !== undefined ? { daily_points: dailyRemain } : {}),
+      monthly_points: monthlyRemain,
+      reward_points: rewardRemain,
+      topup_points: topupRemain,
+    },
+  }
+}
+
+export async function performCheckIn(token, opts = {}) {
+  const info = await apiJson("/api/web/office/v3/setting_info", token, {
+    ...opts,
+    headers: desktopHeaders(),
+  })
+
+  const claimState = dailyClaimOf(info)
+  if (claimState === "claimable") {
+    return {
+      outcome: "captcha",
+      message: DAILY_CLAIM_HINT,
+    }
+  }
+  if (claimState === "claimed") {
+    return {
+      outcome: "done",
+      message: "今日每日积分已领取",
+    }
+  }
+
+  const today = beijingTodayKey()
+  const bills = await fetchIncomeBills(token, opts)
+  if (bills.some((b) => isCheckinGrantBill(b, today))) {
+    return {
+      outcome: "done",
+      message: "今日每日积分已入账",
+    }
+  }
+
+  return {
+    outcome: "pending",
+    message: "今日每日积分未入账（如需验证码请前往网页端或客户端手动领取）",
+    retryAfterMs: 30 * 60_000,
+  }
+}
