@@ -1,6 +1,8 @@
 # xiaohuanxiong-bridge
 
-商汤小浣熊（`xiaohuanxiong.com`）的 **Magpie / OpenCode Provider 插件** + **独立 OpenAI 兼容本地代理**（零第三方运行时依赖，支持 Node.js >= 18 与 Bun）。
+**GitHub：[https://github.com/DaBinBinah/xiaohuanxiong-bridge](https://github.com/DaBinBinah/xiaohuanxiong-bridge)**
+
+把商汤小浣熊（`xiaohuanxiong.com`）直接接进 Magpie / OpenCode，不用开官方客户端，macOS / Windows / Linux 都能直接用，Cherry Studio、DSH、Claude Code、Codex 等客户端都能连；同时也自带一个独立的 OpenAI 兼容本地代理（零第三方运行时依赖，支持 Node.js >= 18 和 Bun）。
 
 > 非官方项目，与商汤科技（SenseTime）无任何关系。仅供个人学习与自用，请遵守上游服务条款，账号风险自负。
 
