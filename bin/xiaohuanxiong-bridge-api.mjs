@@ -29,12 +29,69 @@ import { queryUsage } from "../src/usage.mjs"
 const DEFAULT_HOST = "127.0.0.1"
 const DEFAULT_PORT = 28191
 const MAX_BODY_BYTES = 64 * 1024 * 1024
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
+
+export function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.has(String(host || "").trim().toLowerCase())
+}
+
+export function validateBindConfig({ host = DEFAULT_HOST, apiKey = "" } = {}) {
+  if (!isLoopbackHost(host) && !String(apiKey || "").trim()) {
+    throw new Error(
+      `Refusing to bind to non-loopback host "${host}" without --api-key (or XIAOHUANXIONG_BRIDGE_API_KEY)`,
+    )
+  }
+}
+
+function parseAllowedOrigins(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((v) => String(v || "").trim()).filter(Boolean)
+  }
+  return String(raw || "")
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean)
+}
+
+function isAllowedHostHeader(hostHeader, boundPort, bindHost) {
+  if (typeof hostHeader !== "string" || !hostHeader.trim()) return false
+  const raw = hostHeader.trim().toLowerCase()
+  const allowedHosts = new Set(["127.0.0.1", "localhost", "[::1]"])
+  const normBind = String(bindHost || "").trim().toLowerCase()
+  if (normBind && normBind !== "0.0.0.0" && normBind !== "::" && normBind !== "[::]") {
+    allowedHosts.add(normBind.includes(":") && !normBind.startsWith("[") ? `[${normBind}]` : normBind)
+  }
+
+  let hostname = raw
+  let port = ""
+  if (raw.startsWith("[")) {
+    const closeIdx = raw.indexOf("]")
+    if (closeIdx === -1) return false
+    hostname = raw.slice(0, closeIdx + 1)
+    const rest = raw.slice(closeIdx + 1)
+    if (rest) {
+      if (!rest.startsWith(":")) return false
+      port = rest.slice(1)
+    }
+  } else {
+    const colonIdx = raw.lastIndexOf(":")
+    if (colonIdx !== -1) {
+      hostname = raw.slice(0, colonIdx)
+      port = raw.slice(colonIdx + 1)
+    }
+  }
+
+  if (!allowedHosts.has(hostname)) return false
+  if (boundPort) return port === String(boundPort)
+  return true
+}
 
 export function parseArgs(argv) {
   const opts = {
     host: DEFAULT_HOST,
     port: DEFAULT_PORT,
     apiKey: process.env.XIAOHUANXIONG_BRIDGE_API_KEY || "",
+    allowedOrigins: parseAllowedOrigins(process.env.XIAOHUANXIONG_BRIDGE_ALLOWED_ORIGINS || ""),
     login: false,
     loginManual: false,
     useDesktop: false,
@@ -49,6 +106,9 @@ export function parseArgs(argv) {
     else if (arg === "--host" && argv[i + 1]) opts.host = argv[++i]
     else if (arg === "--port" && argv[i + 1]) opts.port = Number(argv[++i]) || DEFAULT_PORT
     else if (arg === "--api-key" && argv[i + 1]) opts.apiKey = argv[++i]
+    else if (arg === "--allow-origin" && argv[i + 1]) {
+      opts.allowedOrigins.push(...parseAllowedOrigins(argv[++i]))
+    }
   }
   return opts
 }
@@ -92,7 +152,9 @@ function writeJson(res, status, body) {
 }
 
 export function createProxyServer({
+  host = DEFAULT_HOST,
   apiKey = "",
+  allowedOrigins = [],
   useDesktop = false,
   stateDir = defaultStateDir(),
   initialCreds = null,
@@ -102,6 +164,8 @@ export function createProxyServer({
   llmBaseUrl = llmBase(),
   desktopCandidates,
 } = {}) {
+  validateBindConfig({ host, apiKey })
+  const allowedOriginSet = new Set(parseAllowedOrigins(allowedOrigins))
   let cachedCreds = initialCreds ? { ...initialCreds } : loadSavedCreds(stateDir) || {}
   let inflightRefresh = null
 
@@ -161,7 +225,20 @@ export function createProxyServer({
     warmCatalogFn: (token) => catalog.warmCatalog(token),
   })
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
+    const addr = server.address()
+    const boundPort = addr && typeof addr === "object" ? addr.port : 0
+    if (!isAllowedHostHeader(req.headers.host, boundPort, host)) {
+      return writeJson(res, 403, { error: { message: "Forbidden Host header", type: "forbidden" } })
+    }
+
+    if (req.headers.origin !== undefined) {
+      const reqOrigin = String(req.headers.origin).trim()
+      if (!reqOrigin || !allowedOriginSet.has(reqOrigin)) {
+        return writeJson(res, 403, { error: { message: "Forbidden Origin header", type: "forbidden" } })
+      }
+    }
+
     const reqUrl = new URL(req.url || "/", "http://127.0.0.1")
 
     if (req.method === "GET" && reqUrl.pathname === "/healthz") {
@@ -207,6 +284,12 @@ export function createProxyServer({
       }
 
       if (req.method === "POST" && reqUrl.pathname === "/v1/chat/completions") {
+        const contentType = String(req.headers["content-type"] || "").trim().toLowerCase()
+        if (!contentType.startsWith("application/json")) {
+          return writeJson(res, 415, {
+            error: { message: "Content-Type must be application/json", type: "invalid_request_error" },
+          })
+        }
         const bodyBuf = await readBoundedBody(req, MAX_BODY_BYTES)
         const forwardHeaders = new Headers()
         for (const [k, v] of Object.entries(req.headers)) {
@@ -254,6 +337,8 @@ export function createProxyServer({
       res.end()
     }
   })
+
+  return server
 }
 
 async function runBrowserLogin() {
@@ -320,7 +405,9 @@ async function main() {
   }
 
   const server = createProxyServer({
+    host: opts.host,
     apiKey: opts.apiKey,
+    allowedOrigins: opts.allowedOrigins,
     useDesktop: opts.useDesktop,
     initialCreds: envCreds,
   })

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import http from "node:http"
 import test from "node:test"
 import { createProxyServer } from "../bin/xiaohuanxiong-bridge-api.mjs"
 
@@ -123,5 +124,128 @@ test("standalone proxy serves /healthz, /v1/models, /v1/chat/completions, and /v
     assert.equal(usageJson.credits, 900)
   } finally {
     await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+function rawRequest({ port, method = "GET", path = "/", headers = {}, body = "" }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path, headers }, (res) => {
+      const chunks = []
+      res.on("data", (c) => chunks.push(c))
+      res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }))
+    })
+    req.on("error", reject)
+    if (body) req.write(body)
+    req.end()
+  })
+}
+
+test("standalone proxy rejects attacker Host, Origin (including null), and non-JSON POST, and requires apiKey on non-loopback host", async () => {
+  const access = makeJwt({ sub: "102", exp: Math.floor(Date.now() / 1000) + 3600 })
+  let upstreamCalls = 0
+  const mockFetch = async () => {
+    upstreamCalls++
+    return new Response(JSON.stringify({ id: "x", choices: [] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })
+  }
+
+  assert.throws(
+    () =>
+      createProxyServer({
+        host: "0.0.0.0",
+        apiKey: "",
+        initialCreds: { access, refresh: "ref-1", expires: Date.now() + 3600_000, uid: "102" },
+        fetchImpl: mockFetch,
+      }),
+    /api-key/i,
+  )
+
+  const server = createProxyServer({
+    host: "127.0.0.1",
+    apiKey: "",
+    initialCreds: { access, refresh: "ref-1", expires: Date.now() + 3600_000, uid: "102" },
+    fetchImpl: mockFetch,
+  })
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = server.address().port
+
+  try {
+    const badHost = await rawRequest({
+      port,
+      method: "POST",
+      path: "/v1/chat/completions",
+      headers: {
+        Host: `attacker.example:${port}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ model: "sn-glm-5-3-flash", messages: [{ role: "user", content: "hi" }] }),
+    })
+    assert.equal(badHost.status, 403)
+
+    const badOrigin = await rawRequest({
+      port,
+      method: "POST",
+      path: "/v1/chat/completions",
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Origin: `http://attacker.example:${port}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ model: "sn-glm-5-3-flash", messages: [{ role: "user", content: "hi" }] }),
+    })
+    assert.equal(badOrigin.status, 403)
+
+    const nullOrigin = await rawRequest({
+      port,
+      method: "GET",
+      path: "/v1/usage",
+      headers: {
+        Host: `localhost:${port}`,
+        Origin: "null",
+      },
+    })
+    assert.equal(nullOrigin.status, 403)
+
+    const textPlain = await rawRequest({
+      port,
+      method: "POST",
+      path: "/v1/chat/completions",
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        "Content-Type": "text/plain",
+      },
+      body: JSON.stringify({ model: "sn-glm-5-3-flash", messages: [{ role: "user", content: "hi" }] }),
+    })
+    assert.equal(textPlain.status, 415)
+    assert.equal(upstreamCalls, 0)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+
+  const allowedOriginServer = createProxyServer({
+    host: "127.0.0.1",
+    apiKey: "",
+    allowedOrigins: ["http://localhost:5173"],
+    initialCreds: { access, refresh: "ref-1", expires: Date.now() + 3600_000, uid: "102" },
+    fetchImpl: mockFetch,
+  })
+  await new Promise((resolve) => allowedOriginServer.listen(0, "127.0.0.1", resolve))
+  const port2 = allowedOriginServer.address().port
+  try {
+    const okOrigin = await rawRequest({
+      port: port2,
+      method: "GET",
+      path: "/healthz",
+      headers: {
+        Host: `127.0.0.1:${port2}`,
+        Origin: "http://localhost:5173",
+      },
+    })
+    assert.equal(okOrigin.status, 200)
+  } finally {
+    await new Promise((resolve) => allowedOriginServer.close(resolve))
   }
 })

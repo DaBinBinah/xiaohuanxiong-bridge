@@ -1,6 +1,6 @@
 {
   "name": "xiaohuanxiong-bridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "把商汤小浣熊（xiaohuanxiong.com）直接接进 Magpie，不用开客户端，支持 Cherry Studio、DSH、Claude Code、Codex 等，也带独立 OpenAI 本地代理 | Use SenseTime Raccoon directly in Magpie—no desktop app needed, plus a standalone local OpenAI proxy.",
   "type": "module",
   "main": "./index.mjs",

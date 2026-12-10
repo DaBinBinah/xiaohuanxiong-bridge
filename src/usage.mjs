@@ -195,8 +195,8 @@ export async function performCheckIn(token, opts = {}) {
   }
 
   return {
-    outcome: "pending",
+    outcome: "inactive",
     message: "今日每日积分未入账（如需验证码请前往网页端或客户端手动领取）",
-    retryAfterMs: 30 * 60_000,
+    until: Date.now() + 30 * 60_000,
   }
 }

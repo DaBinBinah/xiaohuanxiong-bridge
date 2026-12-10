@@ -234,6 +234,32 @@ test("queryUsage falls back to setting_info on 403 and performCheckIn detects ca
   assert.equal(checkin.outcome, "captcha")
 })
 
+test("performCheckIn returns Magpie-valid outcome inactive with until when daily points are not yet credited", async () => {
+  const fetchImpl = async (url) => {
+    const u = String(url)
+    if (u.includes("/office/v3/setting_info")) {
+      return new Response(JSON.stringify({ code: 0, data: { available_points: 500 } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    }
+    if (u.includes("/points/v2/bills") || u.includes("/points/v1/bills")) {
+      return new Response(JSON.stringify({ code: 0, data: { items: [] } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    }
+    return new Response("{}", { status: 404 })
+  }
+
+  const now = Date.now()
+  const checkin = await performCheckIn("tok", { fetchImpl, origin: "https://xiaohuanxiong.com" })
+  assert.equal(checkin.outcome, "inactive")
+  assert.equal("retryAfterMs" in checkin, false)
+  assert.equal(typeof checkin.until, "number")
+  assert.ok(checkin.until >= now + 29 * 60_000)
+})
+
 test("provider hooks refresh on 401 and persist rotated refresh token via client.auth.set", async () => {
   const oldAccess = makeJwt({ sub: "9", exp: Math.floor(Date.now() / 1000) + 3600 })
   const newAccess = makeJwt({ sub: "9", exp: Math.floor(Date.now() / 1000) + 7200 })
