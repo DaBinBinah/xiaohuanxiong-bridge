@@ -1,8 +1,9 @@
 import { desktopHeaders, mainOrigin, stripBearer, vendorErrorText } from "./auth.mjs"
 
 const DAILY_POOL_CAP = 2100
+export const CLAIM_PAGE = "https://xiaohuanxiong.com/work"
 export const DAILY_CLAIM_HINT =
-  "自 2026-12-09 起商汤小浣熊每日积分需人机验证，请在北京时间当天 24:00 前打开客户端或 https://xiaohuanxiong.com/work（资源用量 › 积分明细 › 每日积分领取）手动领取。"
+  `上次签到时需要验证，已到账请忽略。若还没领，请在北京时间 24:00 前打开 ${CLAIM_PAGE}，在「资源用量 › 积分明细 › 每日积分领取」完成验证。`
 
 function numOf(v) {
   if (v === undefined || v === null || v === "") return undefined
@@ -45,18 +46,14 @@ async function apiJson(path, token, { fetchImpl = globalThis.fetch, origin = mai
 export async function fetchIncomeBills(token, opts = {}) {
   try {
     const data = await apiJson("/api/web/points/v2/bills?type=income&paging.limit=50", token, opts)
-    const items = Array.isArray(data?.items) ? data.items : Array.isArray(data?.bills) ? data.bills : []
-    return items
+    if (Array.isArray(data.items)) return data.items
+    if (Array.isArray(data.bills)) return data.bills
   } catch (e) {
     if (e?.status === 401) throw e
   }
-  try {
-    const data = await apiJson("/api/web/points/v1/bills?paging.limit=50&paging.offset=0", token, opts)
-    return Array.isArray(data?.items) ? data.items : []
-  } catch (e) {
-    if (e?.status === 401) throw e
-    return []
-  }
+  const data = await apiJson("/api/web/points/v1/bills?paging.limit=50&paging.offset=0", token, opts)
+  if (!Array.isArray(data.items)) throw new Error("无法读取小浣熊积分账单")
+  return data.items
 }
 
 function parseTimestampMs(raw) {
@@ -78,8 +75,9 @@ export function dailyClaimOf(settingInfo) {
 }
 
 export function isCheckinGrantBill(item, today) {
-  const biz = String(item?.biz_type ?? item?.event_name ?? "").toLowerCase()
-  if (!biz.includes("daily") && !biz.includes("checkin") && !biz.includes("每日")) return false
+  if (!(numOf(item?.points) > 0)) return false
+  const biz = String(item?.biz_type || item?.event_name || "").trim().toLowerCase()
+  if (!["daily_grant", "checkin", "每日签到", "每日积分", "每日积分领取"].includes(biz)) return false
   const ts = parseTimestampMs(item?.created_at ?? item?.create_time)
   if (!ts) return false
   return beijingTodayKey(ts) === today
@@ -88,6 +86,7 @@ export function isCheckinGrantBill(item, today) {
 export async function queryUsage(token, opts = {}) {
   let balance = null
   let usedSettingFallback = false
+  let claimState
   try {
     balance = await apiJson("/api/web/points/v1/balance", token, opts)
   } catch (e) {
@@ -97,6 +96,7 @@ export async function queryUsage(token, opts = {}) {
       headers: desktopHeaders(),
     })
     const avail = numOf(info?.available_points ?? info?.points ?? info?.point_balance)
+    claimState = dailyClaimOf(info)
     balance = { available_points: avail ?? 0 }
     usedSettingFallback = true
   }
@@ -113,6 +113,12 @@ export async function queryUsage(token, opts = {}) {
   const topupRemain = numOf(balance?.topup_points) ?? 0
 
   const now = Date.now()
+  const today = beijingTodayKey(now)
+  if (claimState === "claimed" || bills.some((bill) => isCheckinGrantBill(bill, today))) {
+    opts.onClaimState?.("claimed")
+  } else if (claimState === "claimable") {
+    opts.onClaimState?.("claimable")
+  }
   const unexpiredDaily = bills
     .filter((b) => {
       const biz = String(b?.biz_type ?? b?.event_name ?? "").toLowerCase()
@@ -165,7 +171,23 @@ export async function queryUsage(token, opts = {}) {
   }
 }
 
+async function checkinBills(token, opts) {
+  try {
+    return await fetchIncomeBills(token, opts)
+  } catch (e) {
+    if (e?.status === 401) throw e
+    return null
+  }
+}
+
 export async function performCheckIn(token, opts = {}) {
+  // For accounts with automatic grants, opening setting_info can cause the credit.
+  const today = beijingTodayKey()
+  const before = await checkinBills(token, opts)
+  if (before?.some((bill) => isCheckinGrantBill(bill, today))) {
+    return { outcome: "done", message: "今日积分已入账" }
+  }
+
   const info = await apiJson("/api/web/office/v3/setting_info", token, {
     ...opts,
     headers: desktopHeaders(),
@@ -181,22 +203,24 @@ export async function performCheckIn(token, opts = {}) {
   if (claimState === "claimed") {
     return {
       outcome: "done",
-      message: "今日每日积分已领取",
+      message: "今日积分已领取",
     }
   }
 
-  const today = beijingTodayKey()
-  const bills = await fetchIncomeBills(token, opts)
-  if (bills.some((b) => isCheckinGrantBill(b, today))) {
-    return {
-      outcome: "done",
-      message: "今日每日积分已入账",
-    }
+  const bills = await checkinBills(token, opts)
+  const until = Date.now() + 30 * 60_000
+  if (!bills) {
+    return { outcome: "failed", message: "无法核实每日积分账单，稍后再查", until }
+  }
+  const grant = bills.find((bill) => isCheckinGrantBill(bill, today))
+  if (grant) {
+    if (before) return { outcome: "claimed", message: `今日积分已到账 +${numOf(grant.points)}` }
+    return { outcome: "done", message: "今日积分已入账" }
   }
 
   return {
     outcome: "inactive",
-    message: "今日每日积分未入账（如需验证码请前往网页端或客户端手动领取）",
-    until: Date.now() + 30 * 60_000,
+    message: "今日积分还未入账，稍后再查",
+    until,
   }
 }
