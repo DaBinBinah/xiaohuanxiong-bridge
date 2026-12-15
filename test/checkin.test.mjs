@@ -9,9 +9,13 @@ const grant = () => ({ biz_type: "daily_grant", created_at: Date.now(), points: 
 async function fixture(cardActions = true) {
   const state = { status: "claimable", bills: [], requests: [], failBills: false }
   const fetchImpl = async (url, init) => {
-    assert.equal(init.method, "GET")
     const path = new URL(url).pathname
     state.requests.push(path)
+    if (path.endsWith("/refresh")) {
+      assert.equal(init.method, "POST")
+      return Response.json({ data: { access_token: "renewed", refresh_token: "rotated" } })
+    }
+    assert.equal(init.method, "GET")
     if (path.endsWith("/setting_info")) {
       state.onSetting?.()
       return Response.json({ data: { daily_point_claim: { status: state.status } } })
@@ -57,6 +61,21 @@ test("older hosts retain a manual link without card actions", async () => {
   const { auth } = await fixture(false)
   assert.match((await auth.checkin(account("a"))).message, /https:\/\/xiaohuanxiong.com\/work/)
   assert.equal((await auth.usage(account("a"))).actions, undefined)
+})
+
+test("a UID-less account keeps its pending action across renewal without sharing by name", async () => {
+  const { auth, state } = await fixture()
+  const a = { type: "oauth", accountId: "shared", access: "original", refresh: "first" }
+  assert.equal((await auth.checkin(async () => a)).outcome, "captcha")
+  const usage = await auth.usage(async () => ({ ...a, expires: 1 }))
+  assert.equal(usage.signIn, "renewed")
+  assert.equal(usage.actions?.[0].id, "daily-claim")
+  const renewed = async () => ({ ...a, access: "renewed", refresh: "rotated" })
+  assert.equal((await auth.usage(renewed)).actions?.[0].id, "daily-claim")
+  const other = async () => ({ ...a, access: "other", refresh: "second" })
+  assert.equal((await auth.usage(other)).actions, undefined)
+  state.bills = [grant()]
+  assert.equal((await auth.usage(renewed)).actions, undefined)
 })
 
 test("balance fallback restores a pending action and removes it on a confirmed claim", async () => {

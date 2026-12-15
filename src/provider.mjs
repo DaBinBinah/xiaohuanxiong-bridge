@@ -31,11 +31,6 @@ const CLAIM_ACTION = {
   labels: { zh: "领取每日积分", "zh-TW": "領取每日積分" },
 }
 
-function checkinKey(cred) {
-  // accountId may just be a shared display name.
-  return cred.uid ? `uid:${cred.uid}` : createHash("sha256").update(cred.access).digest("hex")
-}
-
 export function createXiaohuanxiongProviderHooks(input = {}, options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch
   const resolveOrigin = () => options.origin || mainOrigin()
@@ -47,6 +42,12 @@ export function createXiaohuanxiongProviderHooks(input = {}, options = {}) {
   const inflightRefresh = new Map()
   const inflightCheckins = new Map()
   const pendingClaims = new Map()
+
+  function checkinKey(cred) {
+    if (cred.uid) return `uid:${cred.uid}`
+    // Keep the original hash across renewals; accountId may be a shared name.
+    return tokenCache.get(cred.refresh)?.checkinKey ?? createHash("sha256").update(cred.access).digest("hex")
+  }
 
   function readUsage(cred) {
     const key = checkinKey(cred)
@@ -104,9 +105,10 @@ export function createXiaohuanxiongProviderHooks(input = {}, options = {}) {
         refresh: refreshed.refresh || currentRefresh,
         expires: refreshed.expires,
       }
-      tokenCache.set(cacheKey, entry)
+      const cached = auth.uid || !auth.access ? entry : { ...entry, checkinKey: checkinKey(auth) }
+      tokenCache.set(cacheKey, cached)
       if (entry.refresh && entry.refresh !== cacheKey) {
-        tokenCache.set(entry.refresh, entry)
+        tokenCache.set(entry.refresh, cached)
       }
       await persistRefreshedAuth(auth, entry)
       return entry
