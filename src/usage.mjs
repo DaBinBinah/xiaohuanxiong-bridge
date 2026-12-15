@@ -3,7 +3,7 @@ import { desktopHeaders, mainOrigin, stripBearer, vendorErrorText } from "./auth
 const DAILY_POOL_CAP = 2100
 export const CLAIM_PAGE = "https://xiaohuanxiong.com/work"
 export const DAILY_CLAIM_HINT =
-  `今日积分待领取。请在北京时间 24:00 前打开 ${CLAIM_PAGE}，在「资源用量 › 积分明细 › 每日积分领取」完成验证。`
+  `上次签到时需要验证，已到账请忽略。若还没领，请在北京时间 24:00 前打开 ${CLAIM_PAGE}，在「资源用量 › 积分明细 › 每日积分领取」完成验证。`
 
 function numOf(v) {
   if (v === undefined || v === null || v === "") return undefined

@@ -36,8 +36,8 @@ magpie plugin login xiaohuanxiong
 ### 每日积分怎么领？
 
 1. 在 Magpie 的小浣熊账号卡片开启「自动签到」。同一账号同时发起的检查只执行一次。账单还没显示入账时，插件会请求 Magpie 在 30 分钟后再查。
-2. 如果提示需要验证，在用量卡片点「领取每日积分」。按钮只打开[小浣熊官网](https://xiaohuanxiong.com/work)，不传登录凭证。请确认浏览器里是同一账号，在北京时间当天 24:00 前完成验证。旧版 Magpie 没有按钮时，直接到官网「资源用量 › 积分明细 › 每日积分领取」。
-3. 领完后刷新用量卡片，查到当天入账记录后按钮就会消失。待领取状态只在内存中保留到北京时间当天结束；重启后可再点一次签到检查。
+2. 如果提示需要验证，打开「用量 → 概览」，刷新对应账号的卡片，点「领取每日积分」。按钮只打开[小浣熊官网](https://xiaohuanxiong.com/work)，不传登录凭证。请确认浏览器里是同一账号，在北京时间当天 24:00 前完成验证。旧版 Magpie 或插件重启后看不到按钮时，可直接到官网「资源用量 › 积分明细 › 每日积分领取」。
+3. 领完后刷新用量卡片，查到当天入账记录后按钮就会消失。Magpie 可能仍显示上次签到的「需要验证码」，这不是实时状态。以官网积分明细为准，已到账就不用再领。
 
 ## 独立本地代理模式
 
@@ -74,6 +74,6 @@ npm test
 Unofficial **Magpie / OpenCode provider plugin** and **standalone OpenAI-compatible local proxy** for SenseTime Raccoon (`xiaohuanxiong.com`). Zero runtime dependencies, compatible with Node.js >= 18 and Bun.
 
 - **Auth**: Browser loopback OAuth, read-only desktop `auth.json` reuse, or manual callback URL / JWT / JSON import, with single-flight refresh and Magpie `client.auth.set` persistence.
-- **Daily credits**: Enable automatic check-in on the Magpie account card. Automatic grants are verified against today's bills (Beijing time). If verification is required, click **Claim daily credits** or visit [Raccoon](https://xiaohuanxiong.com/work) with the same account, complete verification yourself, then refresh Usage. The button opens the website without passing credentials.
+- **Daily credits**: Enable automatic check-in on the Magpie account card. Automatic grants are verified against today's bills (Beijing time). If verification is required, go to **Usage → Overview**, refresh the card and click **Claim daily credits**, or visit [Raccoon](https://xiaohuanxiong.com/work) with the same account. The button opens the website without passing credentials. Complete verification yourself, then refresh Usage. The last check-in message may remain after the button disappears. If today's grant is in your Raccoon credit history, you're done.
 - **Protocol**: Dynamic `/api/web/llm/v2/model_catalog`, `reasoning_effort` → `raccoon_thinking_level` mapping, session/turn headers, SSE model rewriting, and `200109` 3-hour `429` cooldown handling.
 - **Standalone Proxy**: `xiaohuanxiong-bridge-api` exposes `/healthz`, `/v1/models`, `/v1/chat/completions`, and `/v1/usage`.

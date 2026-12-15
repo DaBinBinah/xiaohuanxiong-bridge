@@ -59,7 +59,9 @@ test("pending claim shows a per-account action; a refresh removes it only after 
 
 test("older hosts retain a manual link without card actions", async () => {
   const { auth } = await fixture(false)
-  assert.match((await auth.checkin(account("a"))).message, /https:\/\/xiaohuanxiong.com\/work/)
+  const { message } = await auth.checkin(account("a"))
+  assert.match(message, /https:\/\/xiaohuanxiong\.com\/work/)
+  assert.match(message, /上次签到.*已到账请忽略/)
   assert.equal((await auth.usage(account("a"))).actions, undefined)
 })
 
