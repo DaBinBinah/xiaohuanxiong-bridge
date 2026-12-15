@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import {
   accountPhoneOf,
   authBase,
@@ -17,13 +18,23 @@ import {
   createCatalogCache,
 } from "./catalog.mjs"
 import { RACCOON_SESSION_HEADER, createXiaohuanxiongFetch } from "./client.mjs"
-import { performCheckIn, queryUsage } from "./usage.mjs"
+import { beijingTodayKey, CLAIM_PAGE, performCheckIn, queryUsage } from "./usage.mjs"
 
 export const PROVIDER_ID = "xiaohuanxiong"
 export const PROVIDER_NAME = "商汤小浣熊 (Bridge)"
 const NPM = "@ai-sdk/openai-compatible"
 const EARLY_MS = 60 * 1000
 const REFRESH_LEAD_MS = 5 * 60 * 1000
+const CLAIM_ACTION = {
+  id: "daily-claim",
+  label: "Claim daily credits",
+  labels: { zh: "领取每日积分", "zh-TW": "領取每日積分" },
+}
+
+function checkinKey(cred) {
+  // accountId may just be a shared display name.
+  return cred.uid ? `uid:${cred.uid}` : createHash("sha256").update(cred.access).digest("hex")
+}
 
 export function createXiaohuanxiongProviderHooks(input = {}, options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch
@@ -34,6 +45,37 @@ export function createXiaohuanxiongProviderHooks(input = {}, options = {}) {
   const catalog = createCatalogCache({ fetchImpl, baseUrl: resolveLlmBase })
   const tokenCache = new Map()
   const inflightRefresh = new Map()
+  const inflightCheckins = new Map()
+  const pendingClaims = new Map()
+
+  function readUsage(cred) {
+    const key = checkinKey(cred)
+    return queryUsage(cred.access, {
+      fetchImpl,
+      origin: resolveOrigin(),
+      onClaimState(state) {
+        if (state === "claimable") pendingClaims.set(key, beijingTodayKey())
+        else pendingClaims.delete(key)
+      },
+    })
+  }
+
+  async function checkDailyCredits(cred) {
+    const options = { fetchImpl, origin: resolveOrigin() }
+    const today = beijingTodayKey()
+    let result
+    try {
+      result = await performCheckIn(cred.access, options)
+    } catch (e) {
+      if (e?.status !== 401 || !cred.refresh || cred.source === "desktop") throw e
+      ;({ cred } = await resolveCurrentAuth(cred, true))
+      result = await performCheckIn(cred.access, options)
+    }
+    const key = checkinKey(cred)
+    if (result.outcome === "captcha") pendingClaims.set(key, today)
+    else if (result.outcome !== "failed") pendingClaims.delete(key)
+    return result
+  }
 
   async function persistRefreshedAuth(auth, entry) {
     const setAuth = input?.client?.auth?.set
@@ -201,18 +243,20 @@ export function createXiaohuanxiongProviderHooks(input = {}, options = {}) {
           let { cred, didRenew } = await resolveCurrentAuth(auth, false)
           let result
           try {
-            result = await queryUsage(cred.access, { fetchImpl, origin: resolveOrigin() })
+            result = await readUsage(cred)
           } catch (e) {
             if (e?.status === 401 && cred.refresh && cred.source !== "desktop") {
               ;({ cred } = await resolveCurrentAuth(cred, true))
               didRenew = true
-              result = await queryUsage(cred.access, { fetchImpl, origin: resolveOrigin() })
+              result = await readUsage(cred)
             } else {
               throw e
             }
           }
           return {
             ...result,
+            ...(input?.magpie?.cardActions && pendingClaims.get(checkinKey(cred)) === beijingTodayKey()
+              ? { actions: [CLAIM_ACTION] } : {}),
             user: cred.cardName || cred.accountId || cred.name || cred.uid,
             signIn: didRenew ? "renewed" : "kept",
           }
@@ -224,21 +268,30 @@ export function createXiaohuanxiongProviderHooks(input = {}, options = {}) {
         }
       },
 
+      async action(_getAuth, _provider, { id } = {}) {
+        if (id !== CLAIM_ACTION.id) throw new Error("Unknown Xiaohuanxiong card action")
+        return {
+          url: CLAIM_PAGE,
+          message: "Check the account in your browser, claim daily credits, then refresh Usage.",
+          messages: { zh: "请确认浏览器登录的是同一账号，在小浣熊完成验证并领取积分，然后刷新用量卡片。" },
+        }
+      },
+
       async checkin(getAuth) {
         const auth = await getAuth()
         if (auth?.type !== "oauth" || !(auth.access || auth.source === "desktop")) {
           return { outcome: "failed", message: "not signed in" }
         }
         try {
-          let { cred } = await resolveCurrentAuth(auth, false)
+          const { cred } = await resolveCurrentAuth(auth, false)
+          const key = checkinKey(cred)
+          if (inflightCheckins.has(key)) return await inflightCheckins.get(key)
+          const check = checkDailyCredits(cred)
+          inflightCheckins.set(key, check)
           try {
-            return await performCheckIn(cred.access, { fetchImpl, origin: resolveOrigin() })
-          } catch (e) {
-            if (e?.status === 401 && cred.refresh && cred.source !== "desktop") {
-              ;({ cred } = await resolveCurrentAuth(cred, true))
-              return await performCheckIn(cred.access, { fetchImpl, origin: resolveOrigin() })
-            }
-            throw e
+            return await check
+          } finally {
+            inflightCheckins.delete(key)
           }
         } catch (e) {
           return { outcome: "failed", message: e?.message ?? String(e) }
