@@ -135,23 +135,30 @@ export async function queryUsage(token, opts = {}) {
   if (dailyRemain !== undefined) {
     const limit = dailyUnexpiredTotal > 0 && dailyRemain <= dailyUnexpiredTotal ? dailyUnexpiredTotal : DAILY_POOL_CAP
     const used = Math.max(0, limit - dailyRemain)
+    const pct = limit > 0 ? Math.min(100, (used / limit) * 100) : 0
     windows.push({
       label: "Daily pool",
-      used,
+      name: "Daily pool",
+      used: pct,
+      amount: used,
       limit,
       remaining: dailyRemain,
       aside: true,
-      ...(nextExpMs ? { resets_at: Math.floor(nextExpMs / 1000) } : {}),
+      ...(nextExpMs ? { resetsAt: nextExpMs, resets_at: Math.floor(nextExpMs / 1000) } : {}),
     })
   }
 
   const totalLimit = Math.max(available, dailyUnexpiredTotal + monthlyRemain + rewardRemain + topupRemain)
+  const totalUsed = Math.max(0, totalLimit - available)
+  const totalPct = totalLimit > 0 ? Math.min(100, (totalUsed / totalLimit) * 100) : 0
   windows.push({
     label: "Credits",
-    used: Math.max(0, totalLimit - available),
+    name: "Credits",
+    used: totalPct,
+    amount: totalUsed,
     limit: totalLimit || available,
     remaining: available,
-    ...(nextExpMs ? { resets_at: Math.floor(nextExpMs / 1000) } : {}),
+    ...(nextExpMs ? { resetsAt: nextExpMs, resets_at: Math.floor(nextExpMs / 1000) } : {}),
   })
 
   const plan =
