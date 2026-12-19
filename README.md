@@ -77,3 +77,12 @@ Unofficial **Magpie / OpenCode provider plugin** and **standalone OpenAI-compati
 - **Daily credits**: Enable automatic check-in on the Magpie account card. Automatic grants are verified against today's bills (Beijing time). If verification is required, go to **Usage → Overview**, refresh the card and click **Claim daily credits**, or visit [Raccoon](https://xiaohuanxiong.com/work) with the same account. The button opens the website without passing credentials. Complete verification yourself, then refresh Usage. The last check-in message may remain after the button disappears. If today's grant is in your Raccoon credit history, you're done.
 - **Protocol**: Dynamic `/api/web/llm/v2/model_catalog`, `reasoning_effort` → `raccoon_thinking_level` mapping, session/turn headers, SSE model rewriting, and `200109` 3-hour `429` cooldown handling.
 - **Standalone Proxy**: `xiaohuanxiong-bridge-api` exposes `/healthz`, `/v1/models`, `/v1/chat/completions`, and `/v1/usage`.
+
+## Author
+
+Made with ❤️ by **DaBin**. Questions, bug reports and ideas are all welcome — say hi anytime, or [open an issue](https://github.com/DaBinBinah/xiaohuanxiong-bridge/issues).
+
+- GitHub: [@DaBinBinah](https://github.com/DaBinBinah)
+- X (Twitter): [@yedabinbinah](https://x.com/yedabinbinah)
+
+作者 **DaBin**，欢迎在 GitHub 或 X（推特）上找我反馈问题、交流想法，我会持续更新。也可以直接[提 issue](https://github.com/DaBinBinah/xiaohuanxiong-bridge/issues)。
